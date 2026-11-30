@@ -367,6 +367,10 @@ a:focus-visible,button:focus-visible,.tb:focus-visible,.eb:focus-visible,input:f
 .tt-warn{font-size:12px;color:#FB923C;margin-top:6px;line-height:1.45}
 .tt-empty{text-align:center;padding:28px 12px;color:var(--text-muted);font-size:13px;line-height:1.6}
 </style>
+<style id="ccfNameBadge">
+  .ccf-nbadge{display:inline-block;margin-left:5px;padding:0 6px;border-radius:8px;font-size:10px;font-weight:700;line-height:16px;background:rgba(251,191,36,.14);color:#FBBF24;border:1px solid rgba(251,191,36,.35);vertical-align:1px;white-space:nowrap}
+  html[data-theme="light"] .ccf-nbadge{color:#92400E;background:rgba(251,191,36,.22)}
+</style>
 <style id="ccfMobile0924">
 /* 2026-09-24 폰 화면 수선 — 폭 760px 이하 전용(PC 화면 무변경).
    병석님 폰(412px·시스템 글자 약 1.7배)에서 글자를 줄이지 않고 배치가 버티게 한다.
@@ -648,6 +652,58 @@ try{localStorage.removeItem("cc-data-v9");localStorage.removeItem("cc-settings-v
 const rowKey=(r)=>r[1]+"|"+r[4]+"|"+(r[7]||"");
 // 비교·시간표 담기 키 — timetable_core.js keyOf 와 같은 공식(그 파일이 못 떠도 앱이 죽지 않게 여기 따로 둔다)
 const pickKeyOf=(r)=>[r[1],r[4],r[6],r[7],r[13]].join("|");
+
+// ── 강좌명 표시용 정리 (2026-11-30 외부 점검) ───────────────────────────────
+// 원본 강좌명(r[4])은 절대 바꾸지 않는다(검색·중복판정·즐겨찾기 키·시간표·CSV·분석 패치가 그대로 읽는다).
+// 화면에 보여 줄 때만 수집 잔재(닫는 괄호만 남은 머리글 "2차]", "▣대기자 관리중/…", "※1/5 휴강",
+// "개강확정 잔여 1자리★", "화) [12월]" 등)를 떼고, 떼어 낸 정보는 버리지 않고 작은 배지로 돌려준다.
+// 잔재가 없으면 원문 그대로·배지 없음. 정리한 결과가 너무 짧아지면 원문을 쓴다.
+const _CCF_NAME_CACHE=new Map();
+function ccfCleanName(raw,day){
+  raw=raw==null?"":String(raw);
+  const ck=raw+"\u0001"+(day||"");
+  const hit=_CCF_NAME_CACHE.get(ck);
+  if(hit)return hit;
+  let s=raw;const b=[];
+  const take=(re,fn)=>{const m=s.match(re);if(m){const t=fn(m);if(t)b.push(t);s=s.replace(re," ");}};
+  // 1) 대기 안내
+  take(/[▣■◆]?\s*대기자?\s*관리\s*중\s*\/?\s*현장\s*접수(?:도)?\s*불가\s*\/?\s*대기\s*안\s*걸릴\s*시\s*전화(?:로)?\s*요청/,()=>"대기 관리중·현장접수 불가");
+  // 2) 휴강 — 뒤쪽 "※12/25, 01/01 휴강" · 앞쪽 "1/5 휴강]"(여는 괄호 없이 닫는 괄호만 남은 것)
+  take(/\s*[※*＊]\s*(\d[\d/,\s~]*?)\s*휴강/,m=>"휴강 "+m[1].replace(/\s+/g,""));
+  take(/^\s*([\d/,\s]+?)\s*휴강\s*\]\s*/,m=>"휴강 "+m[1].replace(/\s+/g,""));
+  // 3) 개강확정 · 잔여 N자리
+  take(/^\s*개강\s*확정\s*/,()=>"개강확정");
+  take(/\s*잔여\s*(\d+)\s*자리\s*[★☆]?\s*/,m=>"잔여 "+m[1]+"자리");
+  // 4) "화) [12월] …" — 요일은 요일 칸에 이미 있다
+  take(/^\s*[월화수목금토일]\)\s*/,()=>"");
+  take(/^\s*\[(\d{1,2})월\]\s*/,m=>m[1]+"월");
+  // 5) "2차]" "11회]" "2차/5회]" — 여는 괄호는 없고 닫는 괄호만 남은 머리글
+  {const m=s.match(/^\s*([^\[\](){}<>]{1,14}?)\]\s*/);
+   if(m&&/^[\d가-힣\/\s·,~\-]+$/.test(m[1])){b.push(m[1].trim());s=s.slice(m[0].length);}}
+  // 6) "5회2차▷" 머리글
+  {const m=s.match(/^\s*(\d+회)?\s*(\d+차)?\s*[▷▶]\s*/);
+   if(m&&(m[1]||m[2])){if(m[1])b.push(m[1]);if(m[2])b.push(m[2]);s=s.slice(m[0].length);}}
+  // 7) 머리 장식 "★대표출강★" · "12/9개강★"
+  take(/^\s*(\d{1,2}\/\d{1,2})\s*개강\s*[★☆]\s*/,m=>m[1]+" 개강");
+  take(/^\s*[★☆]\s*([^★☆]{1,20}?)\s*[★☆]\s*/,m=>/^[월화수목금토일]$/.test(m[1].trim())?"":m[1].trim());
+  // 8) 괄호 하나가 빠진 대상 머리글 "성인)…" · "2/28-유)…"
+  {const m=s.match(/^\s*(?:(\d{1,2}\/\d{1,2})\s*-\s*)?(성인|유아|어린이|영아|유|어|초|중|고)\)\s*/);
+   if(m){const A={"유":"유아","어":"어린이"};if(m[1])b.push(m[1]);b.push(A[m[2]]||m[2]);s=s.slice(m[0].length);}}
+  // 8-2) 머리에 남은 "[화]8회" — 요일은 요일 칸, 회차는 회차 칸에 이미 있으므로 요일 괄호만 떼고 횟수는 배지로 남긴다
+  {const m=s.match(/^\s*\[([월화수목금토일])\]\s*(?:(\d+회)\s*)?/);
+   if(m&&String(day||"").indexOf(m[1])>=0){if(m[2])b.push(m[2]);s=s.slice(m[0].length);}}
+  // 9) 끝에 홀로 남은 "(토)" — 날짜가 붙은 "2/1(월)" 은 정보라서 그대로 둔다. 요일 칸에 그 요일이 있을 때만 뗀다.
+  {const m=s.match(/(^|[^\d\/])\s*\(\s*([월화수목금토일])\s*\)\s*$/);
+   if(m&&String(day||"").indexOf(m[2])>=0)s=s.slice(0,s.length-m[0].length)+m[1];}
+  s=s.replace(/\s{2,}/g," ").replace(/^[\s,·\/\-:★☆▣▷▶※*＊\]]+/,"").replace(/[\s,·\/\-:★☆▣▷▶※*＊]+$/,"").trim();
+  const out=(s.length>=2&&b.length>0)?{t:s,b:b.filter((x,i)=>x&&b.indexOf(x)===i),changed:true}:{t:raw,b:[],changed:false};
+  if(_CCF_NAME_CACHE.size>60000)_CCF_NAME_CACHE.clear();
+  _CCF_NAME_CACHE.set(ck,out);
+  return out;
+}
+// 강좌명 + 떼어 낸 정보 배지. 원문이 달라졌으면 마우스를 올릴 때(title) 원문을 보여 준다.
+const CName=({r})=>{const n=ccfCleanName(r[4],r[6]);
+  return <span title={n.changed?r[4]:undefined}>{n.t}{n.b.map((x,i)=><span key={i} className="ccf-nbadge">{x}</span>)}</span>;};
 
 // 초성 검색: "ㅇㄱ"→요가. 질의가 한글 초성만으로 이루어졌을 때 적용
 const CHO_LIST=["ㄱ","ㄲ","ㄴ","ㄷ","ㄸ","ㄹ","ㅁ","ㅂ","ㅃ","ㅅ","ㅆ","ㅇ","ㅈ","ㅉ","ㅊ","ㅋ","ㅌ","ㅍ","ㅎ"];
@@ -1885,7 +1941,7 @@ function App(){
               </div>
             </div>
             <div style={{fontSize:9,color:"var(--text-muted)",marginBottom:4}}>{getEmoji(r[3])} {r[3]}</div>
-            <div className="ccf-ctitle" style={{fontSize:12,fontWeight:600,color:"var(--text-primary)",marginBottom:8,lineHeight:"16px"}}>{r[4]}</div>
+            <div className="ccf-ctitle" style={{fontSize:12,fontWeight:600,color:"var(--text-primary)",marginBottom:8,lineHeight:"16px"}}><CName r={r}/></div>
             <div style={{display:"flex",flexWrap:"wrap",gap:4,marginBottom:6}}>
               {r[7]&&<span style={{fontSize:9,color:"#FFB347",background:"rgba(255,183,71,0.1)",padding:"1px 6px",borderRadius:4}}>{r[7]}</span>}
               {r[6]&&<span style={{fontSize:9,color:"var(--accent)",background:"rgba(126,200,227,0.1)",padding:"1px 6px",borderRadius:4}}>{r[6]}</span>}
@@ -2392,7 +2448,7 @@ function App(){
                               <td style={{padding:"5px 3px",textAlign:"center",color:"#FFB347",fontWeight:700,fontSize:10}}>{settings.address?"약 "+(r[2]>0?r[2]:estimateTravel(r[15],r[1],settings.address))+"분":"-"}</td>
                               {gBy!=="program"&&<td style={{padding:"5px 4px"}}><span style={{background:"rgba(251,191,36,0.08)",color:"#FBBF24",padding:"1px 4px",borderRadius:3,fontSize:8.5}}>{getEmoji(r[3])}{r[3]}</span></td>}
                               <td style={{padding:"5px 4px",color:"var(--text-primary)",fontWeight:500,fontSize:11,lineHeight:"15px",cursor:"pointer"}} onClick={()=>setCourseDetail(gi)} role="button" tabIndex={0} aria-label={r[4]+" 강좌 상세 보기"} onKeyDown={e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();setCourseDetail(gi);}}}>
-                                {r[4]}
+                                <CName r={r}/>
                                 {hM&&<span style={{marginLeft:4,fontSize:8,color:"#FBBF24"}} title={memos[rowKey(r)]}>{"📝"}</span>}
                               </td>
                               <td style={{padding:"5px 3px",color:"#E8A0BF",fontSize:9,textAlign:"center"}}>{r[5]}</td>
@@ -2620,7 +2676,8 @@ function App(){
             <div style={{display:"flex",justifyContent:"space-between",alignItems:"flex-start",gap:8}}>
               <div>
                 <div style={{fontSize:10,color:"var(--text-muted)"}}>{getEmoji(r[3])} {r[3]} · {r[1]}</div>
-                <h2 style={{fontSize:15,fontWeight:800,color:"var(--text-primary)",margin:"4px 0 0",lineHeight:"20px"}}>{r[4]}</h2>
+                <h2 style={{fontSize:15,fontWeight:800,color:"var(--text-primary)",margin:"4px 0 0",lineHeight:"20px"}}><CName r={r}/></h2>
+                {ccfCleanName(r[4],r[6]).changed&&<div style={{fontSize:10,color:"var(--text-muted)",marginTop:3,lineHeight:"14px"}}>{"원문: "+r[4]}</div>}
               </div>
               <button onClick={()=>setCourseDetail(null)} aria-label="닫기" style={{background:"transparent",border:"none",color:"var(--text-muted)",fontSize:18,cursor:"pointer",lineHeight:1}}>{"✕"}</button>
             </div>
@@ -2704,7 +2761,7 @@ function App(){
                     return(
                       <tr key={gi} style={{borderBottom:"1px solid var(--table-row-border)"}}>
                         <td style={{padding:"5px 6px"}}><span style={{fontSize:9,color:"#FBBF24"}}>{getEmoji(r[3])} {r[3]}</span></td>
-                        <td style={{padding:"5px 6px",color:"var(--text-primary)",fontWeight:500,fontSize:11}}>{r[4]}</td>
+                        <td style={{padding:"5px 6px",color:"var(--text-primary)",fontWeight:500,fontSize:11}}><CName r={r}/></td>
                         <td style={{padding:"5px 6px",color:"#E8A0BF",fontSize:9}}>{r[5]}</td>
                         <td style={{padding:"5px 6px",color:"var(--accent)",fontSize:9}}>{r[6]}</td>
                         <td style={{padding:"5px 6px",color:"#FFB347",fontSize:9}}>{r[7]}</td>

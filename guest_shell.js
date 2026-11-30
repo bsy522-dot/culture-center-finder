@@ -11,6 +11,9 @@
  *   2) 분석 허브 컨테이너는 기본 숨김. 시트에서 도구를 고를 때만 펼친다.
  *   3) MutationObserver로 상시 감시 — 앞으로 봇이 v28, v29를 추가해도 자동 격리된다.
  *      (배포 자체 차단은 build.mjs 의 ALLOWED_PATCHES 화이트리스트가 담당)
+ *   4) (2026-11-30 외부 점검) 강좌 찾기와 무관한 보조 기능 버튼(업적·퀴즈·난이도·공유카드·탐색통계,
+ *      v6 '⚙' 메뉴, v7 '📚' 메뉴)이 화면 곳곳에 흩어져 13개로 보이던 것을 '더 보기' 버튼 하나로 묶는다.
+ *      버튼 DOM을 그대로 옮기므로 각 패치의 클릭 핸들러·키보드 단축키는 그대로 산다.
  *
  * 이 파일은 봇 생성물이 아니라 직접 작성한 코어 자산이다. 삭제 금지.
  */
@@ -67,6 +70,20 @@
     '#ccf-expert-exit[hidden]{display:none!important}',
     '#ccf-expert-exit{position:fixed;right:14px;bottom:76px;z-index:90;background:var(--toast-bg,#1E3A5F);color:var(--text-primary,#fff);border:1px solid var(--modal-border,rgba(126,200,227,.3));border-radius:22px;padding:10px 16px;font:inherit;font-size:12px;font-weight:700;cursor:pointer;box-shadow:var(--shadow,0 4px 24px rgba(0,0,0,.4))}',
     '@media (min-width:769px){#ccf-expert-exit{bottom:20px}}'
+  ].join('\n');
+  /* 더 보기: 분석 도구 시트와 같은 모양이라 그 규칙을 복제해 쓴다 */
+  css.textContent += '\n' + css.textContent.split('\n').filter(function (l) {
+    return /#ccf-expert-(sheet|grid)/.test(l);
+  }).map(function (l) {
+    return l.replace(/#ccf-expert-sheet/g, '#ccf-more-sheet').replace(/#ccf-expert-grid/g, '#ccf-more-grid');
+  }).join('\n') + '\n' + [
+    /* 흩어져 있던 원래 보조 버튼 자리는 숨긴다(버튼 자체는 더 보기 안으로 옮겨 간다) */
+    '#v6-qa-toggle,#v6-quick-actions,#v7-quick-actions{display:none!important}',
+    '#ccf-more-btn{position:fixed;right:14px;bottom:76px;z-index:90;display:flex;align-items:center;gap:6px;min-height:40px;padding:0 14px;border-radius:999px;background:var(--toast-bg,#1E3A5F);color:var(--text-primary,#fff);border:1px solid var(--modal-border,rgba(126,200,227,.3));font:inherit;font-size:12px;font-weight:700;cursor:pointer;box-shadow:0 4px 16px rgba(0,0,0,.3)}',
+    '@media (min-width:769px){#ccf-more-btn{bottom:20px}}',
+    'body.' + EXPERT_ON + ' #ccf-more-btn{display:none!important}',
+    '#ccf-more-btn[hidden]{display:none!important}',
+    '#ccf-more-grid > button.ccf-more-sub{grid-column:1/-1;min-height:0;padding:8px 4px 2px;background:none;border:0;color:var(--text-muted,rgba(255,255,255,.6));font-size:11px;font-weight:700;text-align:left;cursor:default}'
   ].join('\n');
   (document.head || document.documentElement).appendChild(css);
 
@@ -270,9 +287,92 @@
     }
   }
 
+  /* ── 더 보기 (2026-11-30) ────────────────────────────────────────
+     v5 줄(가격분석·히트맵·플래너·업적·퀴즈·난이도·공유카드·탐색통계) 중 강좌 찾기와 무관한 5개,
+     v6 '⚙' 메뉴(10개), v7 '📚' 메뉴(11개)를 한 곳으로 모은다. */
+  var MORE_V5_RE = /업적|퀴즈|난이도|공유카드|탐색통계/;
+  var moreSheet, moreGrid, moreBtn, moreCount = 0;
+  var moreSeen = (typeof WeakSet === 'function') ? new WeakSet() : null;
+
+  function buildMore() {
+    if (moreSheet) return;
+    moreSheet = document.createElement('div');
+    moreSheet.id = 'ccf-more-sheet';
+    moreSheet.hidden = true;
+    moreSheet.innerHTML =
+      '<div class="ccf-bd"></div>' +
+      '<div class="ccf-pn" role="dialog" aria-modal="true" aria-labelledby="ccf-more-title">' +
+        '<div class="ccf-hd"><div>' +
+          '<h2 id="ccf-more-title">기능 더 보기</h2>' +
+          '<div class="ccf-sub">강좌를 찾고 신청하는 데는 필요 없는 보조 기능입니다. 원하실 때만 쓰세요.</div>' +
+        '</div><button class="ccf-x" type="button" aria-label="더 보기 닫기">✕</button></div>' +
+        '<div id="ccf-more-grid"></div>' +
+      '</div>';
+    document.body.appendChild(moreSheet);
+    moreGrid = moreSheet.querySelector('#ccf-more-grid');
+    function closeMore() { moreSheet.hidden = true; if (moreBtn) moreBtn.setAttribute('aria-expanded', 'false'); }
+    moreSheet.querySelector('.ccf-bd').addEventListener('click', closeMore);
+    moreSheet.querySelector('.ccf-x').addEventListener('click', closeMore);
+    // 버튼을 누르면 패치 핸들러가 돌고, 시트는 닫는다(패치 화면이 위에 떠야 하므로)
+    moreGrid.addEventListener('click', function (e) { if (e.target.closest('button')) closeMore(); });
+    document.addEventListener('keydown', function (e) {
+      if (e.key === 'Escape' && moreSheet && !moreSheet.hidden) closeMore();
+    });
+
+    moreBtn = document.createElement('button');
+    moreBtn.id = 'ccf-more-btn';
+    moreBtn.type = 'button';
+    moreBtn.setAttribute('aria-haspopup', 'dialog');
+    moreBtn.setAttribute('aria-expanded', 'false');
+    moreBtn.setAttribute('aria-label', '기능 더 보기');
+    moreBtn.innerHTML = '<span aria-hidden="true">⋯</span><span>더 보기</span>';
+    moreBtn.addEventListener('click', function () {
+      moreSheet.hidden = false;
+      moreBtn.setAttribute('aria-expanded', 'true');
+    });
+    document.body.appendChild(moreBtn);
+  }
+
+  function moveToMore(btn, group) {
+    if (!btn || btn.parentNode === moreGrid) return;
+    buildMore();
+    if (moreSeen && !moreSeen.has(btn)) moreSeen.add(btn);
+    // 소제목(그룹 이름)은 그룹이 처음 들어올 때 한 번만
+    if (!moreGrid.querySelector('[data-grp="' + group + '"]')) {
+      var h = document.createElement('button');
+      h.type = 'button'; h.tabIndex = -1; h.className = 'ccf-more-sub';
+      h.setAttribute('data-grp', group); h.setAttribute('aria-hidden', 'true');
+      h.textContent = group;
+      moreGrid.appendChild(h);
+    }
+    // 버튼 이름: 아이콘만 있는 버튼은 title 로 이름을 보충
+    if (!btn.getAttribute('aria-label') && !(btn.textContent || '').replace(/[^\wㄱ-힣]/g, '').length && btn.title) {
+      btn.setAttribute('aria-label', btn.title);
+    }
+    moreGrid.appendChild(btn);
+    moreCount++;
+  }
+
+  function sweepMore() {
+    // v5 줄: 무관한 5개만
+    var v5 = document.getElementById('v5-quick-actions');
+    if (v5) {
+      Array.prototype.slice.call(v5.querySelectorAll('button')).forEach(function (b) {
+        if (MORE_V5_RE.test(b.textContent || '')) moveToMore(b, '기록·게임');
+      });
+    }
+    // v6 ⚙ 메뉴 버튼 전부
+    var v6 = document.getElementById('v6-quick-actions');
+    if (v6) Array.prototype.slice.call(v6.querySelectorAll('button')).forEach(function (b) { moveToMore(b, '학습·정보 (v6)'); });
+    // v7 📚 메뉴 버튼 전부(첫 버튼 = 토글은 제외)
+    var v7 = document.getElementById('v7-quick-actions');
+    if (v7) Array.prototype.slice.call(v7.querySelectorAll('.v7-qbtn')).forEach(function (b) { moveToMore(b, '기록·관리 (v7)'); });
+  }
+
   function sweep() {
     sweepNav();
     sweepHubs();
+    sweepMore();
     // 타일이 뒤늦게 도착해도 안내문구가 따라오도록 매 스윕마다 재평가한다(재감사 N-2).
     if (sheet && !sheet.hidden) refreshSheetState();
   }

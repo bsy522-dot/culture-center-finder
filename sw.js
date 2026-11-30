@@ -1,4 +1,4 @@
-const CACHE_NAME = 'ccf-v34-20261115-timetable';
+const CACHE_NAME = 'ccf-v35-20261130-namefix';
 const STATIC_ASSETS = [
   './',
   './index.html',
