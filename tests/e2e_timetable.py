@@ -8,7 +8,7 @@
 검사: 담기 제한 없음·저장 유지 / 시간표 3안·겹침 없음 / 말로 조건 / 마우스·손가락 끌어 바꾸기 /
       휴지통·되돌리기 / 눌러서 바꾸기 / 내 시간표 저장·새로고침 복원 / 콘솔 오류 0
 """
-import os, subprocess, sys, time
+import json, os, subprocess, sys, time
 from playwright.sync_api import sync_playwright
 
 ROOT = sys.argv[1] if len(sys.argv) > 1 else "dist"
@@ -266,6 +266,76 @@ try:
         pg.screenshot(path=os.path.join(SHOTS, f"{TAG}_10_restored.png"))
         pg.locator(".tt-head .tt-x").click(); pg.wait_for_timeout(300)
         check("닫기", pg.locator(".tt-sheet").count() == 0)
+
+        print(f"[{TAG}] 10-2) 저장한 강좌가 개강해 목록에서 빠져도 내 시간표에 남음(1204)")
+        # 빠뜨릴 강좌 = 저장한 시간표 중 '담기'나 '즐겨찾기'로 직접 담은 것(그래야 담은 강좌 알림도 같이 확인)
+        picks = set(pg.evaluate("()=>JSON.parse(localStorage.getItem('cc-picks-v1')||'[]')"))
+        favs = set(pg.evaluate("()=>JSON.parse(localStorage.getItem('cc-fav2')||'[]')"))
+        def fav_fmt(k):
+            p = k.split("|"); return p[0] + "|" + p[1] + "|" + p[3]
+        mine_picked = [k for k in saved_keys if k in picks or fav_fmt(k) in favs]
+        gone_key = (mine_picked or saved_keys)[0]
+        def jkey(r):
+            return "|".join("" if r[i] is None else str(r[i]) for i in (1, 4, 6, 7, 13))
+        def drop_route(route):
+            resp = route.fetch()
+            try:
+                rows = json.loads(resp.text())
+            except Exception:
+                return route.fulfill(response=resp)
+            if isinstance(rows, list):
+                rows = [r for r in rows if not (isinstance(r, list) and len(r) > 13 and jkey(r) == gone_key)]
+            route.fulfill(response=resp, body=json.dumps(rows, ensure_ascii=False),
+                          headers={**resp.headers, "content-type": "application/json; charset=utf-8"})
+        pg.route("**/data/regions/*.json", lambda r: drop_route(r) if not r.request.url.endswith("index.json") else r.continue_())
+        pg.route("**/data/all.json", drop_route)
+        pg.reload(wait_until="domcontentloaded"); pg.wait_for_selector(".course-card", timeout=90000)
+        got_toast = ""
+        for _ in range(50):
+            t = toast(pg)
+            if "신청 목록에서 빠졌" in t:
+                got_toast = t; break
+            pg.wait_for_timeout(150)
+        if mine_picked:
+            check("빠진 담은 강좌를 한 번 알려 줌", bool(got_toast), f"('{got_toast or toast(pg)}')")
+        pg.wait_for_timeout(1500)
+        pg.locator(".tt-fab").click(); wait_plans(pg); pg.wait_for_timeout(500)
+        check("빠진 강좌도 내 시간표에 그대로", pg.locator(".tt-plan.on", has_text="내 시간표").count() == 1 and uniq_keys(pg) == saved_keys,
+              f"({len(uniq_keys(pg))}/{len(saved_keys)})")
+        gone_cls = pg.evaluate("k=>[...document.querySelectorAll('.tt-blk')].filter(b=>b.dataset.key===k).every(b=>b.classList.contains('gone'))", gone_key)
+        others_live = pg.evaluate("k=>[...document.querySelectorAll('.tt-blk')].filter(b=>b.dataset.key!==k).every(b=>!b.classList.contains('gone'))", gone_key)
+        check("빠진 강좌만 빗금 블록", gone_cls and others_live)
+        warn = pg.locator(".tt-warn", has_text="빗금 블록")
+        check("빗금 블록 설명 문구", warn.count() == 1, f"('{warn.first.inner_text()[:50] if warn.count() else ''}')")
+        pg.screenshot(path=os.path.join(SHOTS, f"{TAG}_10b_gone.png"))
+        # 빗금 블록을 톡 → 자세히에 안내
+        gb = next((b for b in blocks(pg) if b["key"] == gone_key), None)
+        if gb:
+            gb = in_view(pg, gb)
+            pg.mouse.click(gb["x"], gb["y"]); pg.wait_for_timeout(400)
+            check("빠진 강좌 자세히 안내", pg.locator(".tt-detail", has_text="신청 목록에서 빠진").count() == 1)
+            pg.locator(".tt-detail .tt-x").click(); pg.wait_for_timeout(300)
+        # 다른 블록을 하나 빼도(저장) 빠진 강좌는 남아야 함 — 저장 때 행을 같이 보관하는지
+        other = next((b for b in blocks(pg) if b["key"] != gone_key), None)
+        if other:
+            other = in_view(pg, other)
+            pg.mouse.click(other["x"], other["y"]); pg.wait_for_timeout(400)
+            pg.locator(".tt-detail button", has_text="시간표에서 빼기").click(); pg.wait_for_timeout(300)
+        pg.reload(wait_until="domcontentloaded"); pg.wait_for_selector(".course-card", timeout=90000)
+        again = ""
+        for _ in range(25):
+            if "신청 목록에서 빠졌" in toast(pg):
+                again = toast(pg); break
+            pg.wait_for_timeout(150)
+        pg.locator(".tt-fab").click(); wait_plans(pg); pg.wait_for_timeout(500)
+        ks = uniq_keys(pg)
+        check("고친 뒤 다시 열어도 빠진 강좌 남음", gone_key in ks and len(ks) == len(saved_keys) - (1 if other else 0), f"({len(ks)})")
+        check("두 번째 열 때는 같은 알림 반복 안 함", not again, f"('{again}')")
+        pg.locator(".tt-seg button", has_text="관심 강좌").click(); wait_plans(pg)
+        if mine_picked:
+            check("관심 강좌 쪽에 '빠진 강좌 N개' 안내", pg.locator(".tt-hint", has_text="신청 목록에서 빠져 여기 없어요").count() == 1)
+        pg.unroute("**/data/regions/*.json"); pg.unroute("**/data/all.json")
+        pg.locator(".tt-head .tt-x").click(); pg.wait_for_timeout(300)
 
         print(f"[{TAG}] 11) PC 화면")
         pg.set_viewport_size({"width": 1280, "height": 900})

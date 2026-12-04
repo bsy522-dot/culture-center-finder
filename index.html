@@ -346,6 +346,7 @@ a:focus-visible,button:focus-visible,.tb:focus-visible,.eb:focus-visible,input:f
 .tt-blk .t{font-weight:800;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden;word-break:break-all;line-height:13.2px}
 .tt-blk .h{font-size:9.5px;opacity:.8;margin-top:1px}
 .tt-blk.lift{opacity:.25}
+.tt-blk.gone{background-image:repeating-linear-gradient(135deg,rgba(148,163,184,.22) 0 5px,transparent 5px 10px)!important;border-left-style:dashed!important}
 .tt-ghost{position:absolute;border:2px dashed #FBBF24;border-radius:7px;background:rgba(251,191,36,.10);font-size:10px;color:#FBBF24;font-weight:800;display:flex;align-items:center;justify-content:center;text-align:center;pointer-events:none;box-sizing:border-box;padding:2px}
 .tt-ghost.on{background:rgba(251,191,36,.35);color:#0A1628;border-style:solid}
 .tt-float{position:fixed;z-index:160;pointer-events:none;transform:translate(-50%,-110%);padding:6px 10px;border-radius:10px;font-size:12px;font-weight:800;color:#0A1628;box-shadow:0 8px 22px rgba(0,0,0,.4);max-width:220px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
@@ -812,7 +813,7 @@ const ttShortTitle=(t)=>{const s=String(t||"").replace(/^\s*[\[(<]?\s*\d{1,2}\s*
 function ttLoad(k,d){try{const s=localStorage.getItem(k);return s?JSON.parse(s):d;}catch(e){return d;}}
 function ttSave(k,v){try{localStorage.setItem(k,JSON.stringify(v));}catch(e){}}
 
-function TimetableSheet({onClose,data,interestGis,wideItems,settings,showT,homeTime,emojiOf}){
+function TimetableSheet({onClose,data,dataReady,lostPicks,interestGis,wideItems,settings,showT,homeTime,emojiOf}){
   const TT=window.CCFTT;
   const [source,setSource]=useState(()=>interestGis.length>=2?"interest":"wide");
   const [cmd,setCmd]=useState(()=>ttLoad("cc-tt-cmd",""));
@@ -832,7 +833,7 @@ function TimetableSheet({onClose,data,interestGis,wideItems,settings,showT,homeT
   const allCats=useMemo(()=>[...new Set(data.map(r=>r[3]).filter(Boolean))],[data]);
   const allCenters=useMemo(()=>[...new Set(data.map(r=>r[1]).filter(Boolean))],[data]);
   const travel=useMemo(()=>TT.makeTravel(CENTER_COORDS,settings.transport),[settings.transport,data.length]);
-  const hTime=useCallback((s)=>{const r=data[s.gi];if(!settings.address||!r)return 0;const t=homeTime(r);return t>=999?60:Math.min(120,t||0);},[settings.address,data]);
+  const hTime=useCallback((s)=>{const r=s.row||data[s.gi];if(!settings.address||!r)return 0;const t=homeTime(r);return t>=999?60:Math.min(120,t||0);},[settings.address,data]);
   const interestPool=useMemo(()=>interestGis.map(gi=>TT.toSession(data[gi],gi)).filter(Boolean),[interestGis,data]);
   const widePool=useMemo(()=>{
     let it=wideItems;
@@ -847,15 +848,26 @@ function TimetableSheet({onClose,data,interestGis,wideItems,settings,showT,homeT
   const cons=useMemo(()=>Object.assign({},consRaw,{oneTime:consRaw.oneTime==null?source==="interest":consRaw.oneTime}),[consRaw,source]);
   const goalIdx=(cons.sameCenter||cons.goal==="near")?1:(cons.goal==="cheap"||cons.goal==="relaxed")?2:0;
 
-  // 저장해 둔 '내 시간표' 복원 — 마감·개강으로 목록에서 빠진 강좌는 개수만 알린다
+  // '내 시간표'는 강좌 내용(행)까지 같이 저장한다(2026-12-04) — 목록은 '지금 신청 가능한 강좌'만 남기므로
+  // 키만 두면 개강하는 날 실제로 다니는 수업이 시간표에서 사라졌다. 빠진 강좌는 저장해 둔 행으로 빗금 블록.
+  const rowByKey=useMemo(()=>{const m=new Map();data.forEach(r=>{const k=TT.keyOf(r);if(!m.has(k))m.set(k,r);});return m;},[data]);
+  const saveMine=(items)=>ttSave("cc-tt-mine-v1",{keys:items.map(s=>s.key),rows:items.map(s=>s.row||rowByKey.get(s.key)||null),at:Date.now()});
   useEffect(()=>{
     const saved=ttLoad("cc-tt-mine-v1",null);
     if(!saved||!Array.isArray(saved.keys)||!saved.keys.length)return;
-    const want=new Set(saved.keys),found=[],seen=new Set();
-    data.forEach((r,i)=>{const k=TT.keyOf(r);if(want.has(k)&&!seen.has(k)){const s=TT.toSession(r,i);if(s){seen.add(k);found.push(s);}}});
-    setMine(found);setMissing(saved.keys.length-found.length);
-    if(found.length&&!picked.current){picked.current=true;setActive(3);}
-  },[data.length]);
+    const want=new Set(saved.keys),live=new Map();
+    data.forEach((r,i)=>{const k=TT.keyOf(r);if(want.has(k)&&!live.has(k)){const s=TT.toSession(r,i);if(s)live.set(k,s);}});
+    const out=[];let lost=0;
+    saved.keys.forEach((k,j)=>{
+      if(live.has(k)){out.push(live.get(k));return;}
+      const row=Array.isArray(saved.rows)&&Array.isArray(saved.rows[j])?saved.rows[j]:null;
+      const s=row&&TT.toSession(row,-1);
+      // 전 지역을 다 받기 전엔 '아직 안 온 것'일 수 있어 빠졌다고 표시하지 않는다
+      if(s){s.row=row;s.gone=!!dataReady;out.push(s);}else if(dataReady)lost++;
+    });
+    setMine(out);setMissing(lost);
+    if(out.length&&!picked.current){picked.current=true;setActive(3);}
+  },[data.length,dataReady]);
 
   useEffect(()=>{
     setBusy(true);
@@ -872,7 +884,7 @@ function TimetableSheet({onClose,data,interestGis,wideItems,settings,showT,homeT
   const short=(t)=>t.length>14?t.slice(0,14)+"…":t;
   const setCur=(next,msg)=>{
     setHist(h=>[...h.slice(-30),{active,items:cur}]);
-    if(active===3){setMine(next);ttSave("cc-tt-mine-v1",{keys:next.map(s=>s.key),at:Date.now()});}
+    if(active===3){setMine(next);saveMine(next);}
     else setEdits(e=>({...e,[active]:next}));
     if(msg)showT(msg);
   };
@@ -880,7 +892,7 @@ function TimetableSheet({onClose,data,interestGis,wideItems,settings,showT,homeT
     if(!hist.length)return;
     const last=hist[hist.length-1];
     setHist(hist.slice(0,-1));
-    if(last.active===3){setMine(last.items);ttSave("cc-tt-mine-v1",{keys:last.items.map(s=>s.key),at:Date.now()});}
+    if(last.active===3){setMine(last.items);saveMine(last.items);}
     else setEdits(e=>({...e,[last.active]:last.items}));
     setActive(last.active);showT("되돌렸어요");
   };
@@ -892,7 +904,7 @@ function TimetableSheet({onClose,data,interestGis,wideItems,settings,showT,homeT
     const rm=new Set([...dup,...cf].map(x=>x.key));
     setCur([...cur.filter(x=>!rm.has(x.key)),c],rm.size?("겹치는 "+rm.size+"개를 빼고 넣었어요 · ↩ 되돌리기 가능"):"「"+short(c.title)+"」 넣었어요");
   };
-  const savePlan=()=>{ttSave("cc-tt-mine-v1",{keys:cur.map(s=>s.key),at:Date.now()});setMine(cur);setMissing(0);picked.current=true;setActive(3);showT("⭐ 내 시간표로 저장했어요");};
+  const savePlan=()=>{saveMine(cur);setMine(cur);setMissing(0);picked.current=true;setActive(3);showT("⭐ 내 시간표로 저장했어요");};
   const share=async()=>{
     const txt=TT.planText(cur,"📅 문센 시간표");
     try{if(navigator.share){await navigator.share({text:txt});return;}}catch(e){if(e&&e.name==="AbortError")return;}
@@ -1037,6 +1049,8 @@ function TimetableSheet({onClose,data,interestGis,wideItems,settings,showT,homeT
           <div className="tt-hint" style={{marginTop:6}}>검색 결과에서 짤 땐 1회 특강은 빼고 매주 하는 강좌만 씁니다(넣으려면 "특강도 넣기").</div>}
         {source==="interest"&&interestGis.length>interestPool.length&&
           <div className="tt-hint" style={{marginTop:6}}>담은 강좌 중 {interestGis.length-interestPool.length}개는 요일·시간이 적혀 있지 않아 시간표에 못 놓습니다.</div>}
+        {source==="interest"&&dataReady&&lostPicks>0&&
+          <div className="tt-hint" style={{marginTop:6}}>담아 둔 강좌 중 {lostPicks}개는 마감·개강으로 신청 목록에서 빠져 여기 없어요.</div>}
 
         <div className="tt-sec">
           <div className="tt-cmd">
@@ -1084,7 +1098,8 @@ function TimetableSheet({onClose,data,interestGis,wideItems,settings,showT,homeT
               </>}
             </div>
             {missingMust.length>0&&!busy&&<div className="tt-warn">⚠ {missingMust.join("·")}: 다른 강좌와 겹치지 않는 시간이 없어 못 넣었어요. 조건을 풀거나 아래 목록에서 '바꿔 넣기'를 눌러 보세요.</div>}
-            {active===3&&missing>0&&<div className="tt-warn">⚠ 저장한 강좌 중 {missing}개는 마감·개강으로 목록에서 빠졌어요.</div>}
+            {active===3&&cur.some(x=>x.gone)&&<div className="tt-warn">⚠ 빗금 블록 {cur.filter(x=>x.gone).length}개는 개강·마감으로 신청 목록에서 빠진 강좌예요. 다니고 계시면 그대로 두시고, 아니면 톡 눌러 빼세요.</div>}
+            {active===3&&missing>0&&<div className="tt-warn">⚠ 예전에 저장한 강좌 중 {missing}개는 신청 목록에서 빠져 다시 보여 드릴 수 없어요.</div>}
             {!busy&&cur.length===0&&<div className="tt-warn">조건에 맞는 강좌가 없어요. 조건을 줄여 보세요.</div>}
             <div className="tt-hint">블록을 <b>꾹 눌러 끌면</b> 같은 종목의 다른 시간(노란 점선)으로 옮겨집니다 · 🗑에 놓으면 빠짐 · 톡 누르면 자세히</div>
 
@@ -1104,9 +1119,9 @@ function TimetableSheet({onClose,data,interestGis,wideItems,settings,showT,homeT
                 const lines=Math.max(1,Math.floor((bh-6)/13.2));
                 const showTime=lines>=4;
                 return(
-                  <div key={it.key+"#"+d} className={"tt-blk"+(lifted?" lift":"")} role="button" tabIndex={0}
+                  <div key={it.key+"#"+d} className={"tt-blk"+(lifted?" lift":"")+(it.gone?" gone":"")} role="button" tabIndex={0}
                     data-key={it.key} data-day={d}
-                    aria-label={it.title+", "+TT.DAYS[d]+"요일 "+TT.fmt(it.s)+"부터, "+it.center}
+                    aria-label={it.title+", "+TT.DAYS[d]+"요일 "+TT.fmt(it.s)+"부터, "+it.center+(it.gone?", 신청 목록에서 빠짐":"")}
                     style={{left:colLeft(d),width:colW,top:topOf(it.s),height:bh,background:c+"33",borderLeft:"3px solid "+c}}
                     onPointerDown={e=>down(e,it,"block")}
                     onKeyDown={e=>{if(e.key==="Enter"||e.key===" "){e.preventDefault();setSelKey(it.key);}}}>
@@ -1177,6 +1192,7 @@ function TimetableSheet({onClose,data,interestGis,wideItems,settings,showT,homeT
               🗓 {dayTxt(selItem)} {TT.fmt(selItem.s)}~{TT.fmt(selItem.e)}{selItem.start?" · 개강 "+selItem.start:""}<br/>
               💰 {selItem.priceText||"-"} · 👶 {selItem.target||"-"} · {selItem.status}
             </div>
+            {selItem.gone&&<div className="tt-warn" style={{marginTop:8}}>개강·마감으로 신청 목록에서 빠진 강좌예요. 다니고 계시면 그대로 두세요 — 시간표에는 계속 남습니다.</div>}
             <div className="tt-tools">
               {selItem.url&&<a className="tt-btn" href={selItem.url} target="_blank" rel="noopener noreferrer" style={{textDecoration:"none"}}>신청 →</a>}
               <button className="tt-btn ghost" onClick={()=>removeItem(selItem)}>🗑 시간표에서 빼기</button>
@@ -1206,6 +1222,8 @@ function App(){
   const [data,setData]=useState([]);
   const [loading,setLoading]=useState(true);
   const [allData,setAllData]=useState([]);
+  // 전 지역 자료를 다 받았나 — 다 받기 전엔 '담은 강좌가 목록에서 빠졌다'고 판단하지 않는다(지역 분할 로딩)
+  const [dataReady,setDataReady]=useState(false);
   const [fav,setFav]=useState(()=>new Set(load(LSF,[])));
   const [memos,setMemos]=useState(()=>load(LSM,{}));
   const [settings,setSettings]=useState(()=>load(LSS,{birthYear:0,address:"",maxMin:60,transport:"public",region:"전국"}));
@@ -1265,6 +1283,24 @@ function App(){
   useEffect(()=>{try{localStorage.setItem("cc-picks-v1",JSON.stringify(pickKeys));}catch(e){}},[pickKeys]);
   // 시간표 재료 = ⭐ 즐겨찾기 ∪ ☑ 담기
   const interestGis=useMemo(()=>{const pick=new Set(compareItems);const out=[];data.forEach((r,i)=>{if(pick.has(i)||fav.has(rowKey(r)))out.push(i);});return out;},[data,fav,compareItems]);
+  // 담기(☑)·즐겨찾기(⭐) 중 마감·개강으로 목록에서 빠진 강좌 — 기록은 지우지 않고(마감이 풀리면 다시 보임)
+  // 새로 빠진 것만 한 번 알린다(2026-12-04: 전엔 말없이 개수만 줄었다). 키는 '센터|강좌명|시간'으로 맞춰 중복을 뺀다.
+  const lostPicks=useMemo(()=>{
+    if(!dataReady)return [];
+    const liveFav=new Set(data.map(rowKey)),out=new Set();
+    pickKeys.forEach(k=>{if(!pickIndex.has(k)){const p=String(k).split("|");out.add(p[0]+"|"+p[1]+"|"+(p[3]||""));}});
+    fav.forEach(k=>{if(!liveFav.has(k))out.add(k);});
+    return [...out];
+  },[dataReady,data,pickKeys,pickIndex,fav]);
+  const lostTold=useRef(false);
+  useEffect(()=>{
+    if(!dataReady||lostTold.current)return;
+    lostTold.current=true;
+    const seen=new Set(load("cc-lost-seen-v1",[]));
+    const fresh=lostPicks.filter(k=>!seen.has(k));
+    if(fresh.length)setTimeout(()=>showT("담아 둔 강좌 중 "+fresh.length+"개가 마감·개강으로 신청 목록에서 빠졌어요"),1200);
+    try{localStorage.setItem("cc-lost-seen-v1",JSON.stringify([...seen,...fresh].slice(-500)));}catch(e){}
+  },[dataReady]);
   const [showTT,setShowTT]=useState(false);
   useEffect(()=>{window.__ccfOpenTimetable=()=>setShowTT(true);return()=>{delete window.__ccfOpenTimetable;};},[]);
   const [showCompare,setShowCompare]=useState(false);
@@ -1543,7 +1579,7 @@ function App(){
   const [travelVer,setTravelVer]=useState(0);
 
   const loadAll=()=>{
-    setLoading(true);setSplashPct(10);
+    setLoading(true);setSplashPct(10);setDataReady(false);
     setSearchMsg("데이터 로딩중...");
     const coordsP=fetch("data/center_coords.json").then(r=>r.json()).catch(()=>({}));
     // 데이터 기준일 동적 표시(하드코딩 금지 — meta.json의 updated_at 사용)
@@ -1557,7 +1593,7 @@ function App(){
         setSplashPct(90);
         CENTER_COORDS=cc;
         const live=dropStarted(d);
-        setData(live);setAllData(live);
+        setData(live);setAllData(live);setDataReady(true);
         window.__v4Data=live;
         setSplashPct(100);
         setTimeout(()=>{setSplashDone(true);setTimeout(()=>setLoading(false),400);},300);
@@ -1589,6 +1625,7 @@ function App(){
         }).catch(()=>{fails++;})
       ));
       if(fails>0||!parts.some(Boolean))throw new Error("region load incomplete: "+fails);
+      setDataReady(true);
     }).catch(()=>{legacyLoad();});
   };
 
@@ -2897,7 +2934,7 @@ function App(){
         </button>
       )}
       {showTT&&window.CCFTT&&(
-        <TimetableSheet onClose={()=>setShowTT(false)} data={data} interestGis={interestGis} wideItems={filtered}
+        <TimetableSheet onClose={()=>setShowTT(false)} data={data} dataReady={dataReady} lostPicks={lostPicks.length} interestGis={interestGis} wideItems={filtered}
           settings={settings} showT={showT} homeTime={getTimeFor} emojiOf={getEmoji}/>
       )}
 
