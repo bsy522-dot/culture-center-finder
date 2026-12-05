@@ -316,7 +316,7 @@ function showCertificateGen() {
 
     ctx.font = 'bold 16px sans-serif';
     ctx.fillStyle = '#60A5FA';
-    ctx.fillText('PRIME Holdings', 400, 480);
+    ctx.fillText('문센파인더', 400, 480);
 
     ctx.font = '11px sans-serif';
     ctx.fillStyle = '#4B5563';
@@ -1067,7 +1067,7 @@ function showProfileCard() {
     ctx.font = '10px sans-serif';
     ctx.fillStyle = '#4B5563';
     ctx.textAlign = 'center';
-    ctx.fillText(fmtDate8() + ' | PRIME Holdings', 300, 368);
+    ctx.fillText(fmtDate8() + ' | 문센파인더', 300, 368);
   }
 
   setTimeout(renderProfile, 100);

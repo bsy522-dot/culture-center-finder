@@ -1248,7 +1248,7 @@ function openReportGenerator(){
     });
 
     ctx.fillStyle='rgba(255,255,255,0.3)';ctx.font='9px system-ui';ctx.textAlign='center';
-    ctx.fillText('문화센터 강좌 파인더 v10.0 \xB7 PRIME Holdings',W/2,H-16);
+    ctx.fillText('문화센터 강좌 파인더 v10.0',W/2,H-16);
   }
   drawReport();
 

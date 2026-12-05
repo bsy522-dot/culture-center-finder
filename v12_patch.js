@@ -1058,7 +1058,7 @@ function openInfographic(){
 
   ctx.fillStyle='rgba(126,200,227,0.3)';
   ctx.font='10px system-ui';
-  ctx.fillText('PRIME Holdings · 문화센터 파인더 v12.0',W/2,428);
+  ctx.fillText('문화센터 파인더 v12.0',W/2,428);
 
   const dlDiv=ce('div',{style:{display:'flex',gap:'8px',justifyContent:'center',marginTop:'12px'}});
   const dlBtn=ce('button',{style:{

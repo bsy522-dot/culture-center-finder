@@ -432,7 +432,7 @@ function generateShareCard() {
   ctx.font = '10px -apple-system, sans-serif';
   ctx.textAlign = 'center';
   const dateStr = new Date().toLocaleDateString('ko-KR');
-  ctx.fillText(`PRIME Holdings | ${dateStr}`, 300, 355);
+  ctx.fillText(`문센파인더 | ${dateStr}`, 300, 355);
 
   Achievements.check('share_first');
   return canvas;

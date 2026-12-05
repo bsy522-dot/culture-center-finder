@@ -22,7 +22,7 @@
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <link rel="apple-touch-icon" href="icon-192.png">
 <script type="application/ld+json">
-{"@context":"https://schema.org","@type":"WebApplication","name":"문센파인더","description":"전국 문화센터 강좌를 나이·동네·이동시간으로 한 번에 비교. 접수 가능하고 아직 개강하지 않은 강좌만 모았습니다.","applicationCategory":"EducationApplication","operatingSystem":"All","inLanguage":"ko-KR","offers":{"@type":"Offer","price":"0","priceCurrency":"KRW"},"featureList":"브랜드 횡단 강좌 검색, 출생년도 기반 대상연령 필터, 대중교통 이동시간 필터, 지역·수강료·요일·시간대 필터, 즐겨찾기와 강좌 비교, 지도에서 센터 찾기","author":{"@type":"Organization","name":"AP Works"}}
+{"@context":"https://schema.org","@type":"WebApplication","name":"문센파인더","description":"전국 문화센터 강좌를 나이·동네·이동시간으로 한 번에 비교. 접수 가능하고 아직 개강하지 않은 강좌만 모았습니다.","applicationCategory":"EducationApplication","operatingSystem":"All","inLanguage":"ko-KR","offers":{"@type":"Offer","price":"0","priceCurrency":"KRW"},"featureList":"브랜드 횡단 강좌 검색, 출생년도 기반 대상연령 필터, 대중교통 이동시간 필터, 지역·수강료·요일·시간대 필터, 즐겨찾기와 강좌 비교, 지도에서 센터 찾기","author":{"@type":"Organization","name":"문센파인더"}}
 </script>
 <script src="https://unpkg.com/react@18/umd/react.production.min.js" crossorigin></script>
 <script src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js" crossorigin></script>
@@ -1317,7 +1317,10 @@ function App(){
   const [onboardStep,setOnboardStep]=useState(0);
   const [splashDone,setSplashDone]=useState(false);
   const [splashPct,setSplashPct]=useState(0);
-  const sentinelRef=useRef(null);
+  // 무한스크롤 감시 줄 — ref 객체 대신 상태로 받는다. 탭(목록↔통계·시간표·지도)을 오가면 이 div가
+  // 새로 만들어지는데, 옛 방식은 filtered.length가 그대로면 감시를 다시 걸지 않아 사라진 옛 div만 보고
+  // 100개에서 멈췄다(2026-12-05 검수). 새 div가 붙을 때마다 다시 감시한다.
+  const [sentinelEl,setSentinelEl]=useState(null);
 
   // Apply theme
   useEffect(()=>{
@@ -1724,14 +1727,16 @@ function App(){
 
   // IntersectionObserver for infinite scroll — placed AFTER `filtered` is declared so
   // the dependency array does not read `filtered` before initialization (var-hoist crash fix)
+  // showCount도 의존에 넣어 매번 다시 observe() — 붙인 뒤에도 감시 줄이 화면 안에 그대로 있으면
+  // IntersectionObserver는 새 알림을 주지 않아(상태 변화 없음) 거기서 멈출 수 있다.
   useEffect(()=>{
-    if(!sentinelRef.current)return;
+    if(!sentinelEl||typeof IntersectionObserver==='undefined')return;
     const obs=new IntersectionObserver((entries)=>{
       if(entries[0].isIntersecting){setShowCount(s=>Math.min(s+100,filtered.length));}
     },{rootMargin:'200px'});
-    obs.observe(sentinelRef.current);
+    obs.observe(sentinelEl);
     return()=>obs.disconnect();
-  },[filtered.length]);
+  },[sentinelEl,filtered.length,showCount]);
 
   const grouped=useMemo(()=>{
     if(gBy==="none")return{"전체":filtered};
@@ -2554,11 +2559,13 @@ function App(){
             </div>
           )}
           {filtered.length>showCount&&(
-            <div ref={sentinelRef} style={{textAlign:"center",padding:16}}>
+            <div ref={setSentinelEl} data-ccf-sentinel="1" style={{textAlign:"center",padding:16}}>
               <div style={{display:"inline-flex",alignItems:"center",gap:8,background:"var(--card-bg)",border:"1px solid var(--card-border)",borderRadius:10,padding:"10px 20px"}}>
                 <div style={{width:16,height:16,border:"2px solid rgba(126,200,227,0.3)",borderTop:"2px solid var(--accent)",borderRadius:"50%",animation:"spin 1s linear infinite"}}/>
                 <span style={{fontSize:11,color:"var(--text-muted)"}}>더 불러오는 중... ({showCount}/{filtered.length.toLocaleString()})</span>
               </div>
+              <div><button type="button" onClick={()=>setShowCount(s=>Math.min(s+100,filtered.length))}
+                style={{marginTop:8,background:"transparent",border:"1px solid var(--filter-border)",color:"var(--text-secondary)",fontFamily:"inherit",fontSize:11,padding:"5px 14px",borderRadius:14,cursor:"pointer"}}>더 보기</button></div>
               <style>{"@keyframes spin{0%{transform:rotate(0deg)}100%{transform:rotate(360deg)}}"}</style>
             </div>
           )}

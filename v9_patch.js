@@ -630,7 +630,7 @@ function openPortfolio(){
     ctx.fillStyle=isDark()?'rgba(255,255,255,0.3)':'rgba(0,0,0,0.3)';
     ctx.font='10px system-ui';
     ctx.textAlign='center';
-    ctx.fillText('Culture Center Finder v9.0 - PRIME Holdings',W/2,H-12);
+    ctx.fillText('Culture Center Finder v9.0',W/2,H-12);
   }
   drawPortfolio();
 

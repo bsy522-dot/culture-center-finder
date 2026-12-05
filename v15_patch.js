@@ -805,7 +805,7 @@ function openGrowthReportCard(){
     ctx.fillStyle='rgba(255,255,255,0.5)';ctx.font='9px sans-serif';
     ctx.fillText('0',50,barY+28);ctx.fillText('50',290,barY+28);ctx.fillText('100',540,barY+28);
     ctx.fillStyle='rgba(255,255,255,0.4)';ctx.font='9px sans-serif';
-    ctx.fillText('Culture Center Finder v15.0 — Powered by PRIME Holdings',W/2,H-12);
+    ctx.fillText('Culture Center Finder v15.0',W/2,H-12);
     ctx.textAlign='start';
   }
   draw();
