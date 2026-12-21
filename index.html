@@ -651,6 +651,8 @@ try{localStorage.removeItem("cc-data-v9");localStorage.removeItem("cc-settings-v
 // 즐겨찾기·메모 안정키: 배열 인덱스는 재크롤링 배포마다 행 순서가 바뀌어 별표가 엉뚱한 강좌로 옮겨가므로
 // 행 내용 기반 합성키(센터|강좌명|시간 — merge_all.py dedup 키와 동일 구성)를 사용한다.
 const rowKey=(r)=>r[1]+"|"+r[4]+"|"+(r[7]||"");
+// 새 강좌 표시(data/new.json)용 열쇠 — crawlers/mark_new.py 의 key() 와 같은 규칙
+const newKey=(r)=>r[12]||(r[1]+"|"+r[4]+"|"+r[13]);
 // 비교·시간표 담기 키 — timetable_core.js keyOf 와 같은 공식(그 파일이 못 떠도 앱이 죽지 않게 여기 따로 둔다)
 const pickKeyOf=(r)=>[r[1],r[4],r[6],r[7],r[13]].join("|");
 
@@ -1234,6 +1236,7 @@ function App(){
   const [fStat,setFStat]=useState("전체");
   const [fDay,setFDay]=useState("전체");
   const [fTime,setFTime]=useState("전체");
+  const [newKeys,setNewKeys]=useState(null); // 일주일 안에 처음 올라온 강좌. 파일이 없거나 0건이면 단추를 숨긴다
   // 필터 패널 접기(2026-08-31 감사 P1-6): 모바일은 기본 접힘 — 버튼 239개·필터칩 51개가
   // 첫 강좌보다 위에 있어 첫 강좌 카드가 781px(뷰포트 844px)로 밀려나 있었다.
   const [showFilters,setShowFilters]=useState(()=>typeof window!=="undefined"&&window.innerWidth>768);
@@ -1587,6 +1590,7 @@ function App(){
     const coordsP=fetch("data/center_coords.json").then(r=>r.json()).catch(()=>({}));
     // 데이터 기준일 동적 표시(하드코딩 금지 — meta.json의 updated_at 사용)
     fetch("data/meta.json").then(r=>r.json()).then(m=>{if(m&&m.updated_at)setDataDate(String(m.updated_at).slice(0,10));}).catch(()=>{});
+    fetch("data/new.json").then(r=>r.ok?r.json():null).then(n=>{if(n&&n.keys&&n.keys.length)setNewKeys(new Set(n.keys));}).catch(()=>{});
     // 폴백: 기존 통짜 all.json 로딩(regions 인덱스가 없거나 일부 지역 파일이 실패한 경우)
     const legacyLoad=()=>{
       Promise.all([
@@ -1670,7 +1674,8 @@ function App(){
     f=f.filter(({r})=>(fCat==="전체"||r[0]===fCat)&&(fGrp!=="전체"?r[3]===fGrp:grpItems?grpItems.includes(r[3]):true)&&(settings.address?getTime(r)<=settings.maxMin:true));
     if(fStat!=="전체")f=f.filter(({r})=>r[10]===fStat);
     if(fDay!=="전체")f=f.filter(({r})=>r[6]&&r[6].includes(fDay));
-    if(fTime!=="전체"){
+    if(fTime==="새로 올라온")f=f.filter(({r})=>newKeys&&newKeys.has(newKey(r)));
+    else if(fTime!=="전체"){
       const recruiting=["접수중","신청가능","모집중","상시","중간신청","추가접수","추가모집","마감임박","대기접수","대기신청","대기등록","접수예정","모집예정"];
       f=f.filter(({r})=>{
         const start=r[13]||"";
@@ -1723,7 +1728,7 @@ function App(){
       });
     }
     return f;
-  },[data,fCat,fGrp,fGrpCat,fStat,fDay,fTime,favOnly,q,settings,sCol,sAsc,fav,childAge,travelVer,fRegion,priceSort,searchIdx]);
+  },[data,fCat,fGrp,fGrpCat,fStat,fDay,fTime,favOnly,q,settings,sCol,sAsc,fav,childAge,travelVer,fRegion,priceSort,searchIdx,newKeys]);
 
   // IntersectionObserver for infinite scroll — placed AFTER `filtered` is declared so
   // the dependency array does not read `filtered` before initialization (var-hoist crash fix)
@@ -2375,8 +2380,8 @@ function App(){
             <span style={{fontSize:9.5,color:"var(--text-faint)",lineHeight:"22px"}}>센터:</span>
             {["전체",...CATS].map(c=>(<button key={c} onClick={()=>setFCat(c)} style={{background:fCat===c?"rgba(232,160,191,0.12)":"transparent",color:fCat===c?"#E8A0BF":"var(--filter-text)",border:"1px solid "+(fCat===c?"rgba(232,160,191,0.2)":"var(--filter-border)"),borderRadius:10,padding:"2px 8px",fontSize:9.5,cursor:"pointer",fontWeight:fCat===c?700:400,transition:"all .2s"}}>{c}</button>))}
             <span style={{fontSize:9.5,color:"var(--text-faint)",lineHeight:"22px",marginLeft:8}}>시기:</span>
-            {["전체","신규/모집중","신규강좌","모집중"].map(t=>{
-              const tc={"신규/모집중":"#34D399","신규강좌":"#60A5FA","모집중":"#FBBF24","전체":"var(--accent)"};
+            {["전체",...(newKeys?["새로 올라온"]:[]),"신규/모집중","신규강좌","모집중"].map(t=>{
+              const tc={"새로 올라온":"#F472B6","신규/모집중":"#34D399","신규강좌":"#60A5FA","모집중":"#FBBF24","전체":"var(--accent)"};
               const c=tc[t]||"var(--accent)";
               return <button key={t} onClick={()=>setFTime(t)} style={{background:fTime===t?c+"18":"transparent",color:fTime===t?c:"var(--filter-text)",border:"1px solid "+(fTime===t?c+"33":"var(--filter-border)"),borderRadius:10,padding:"2px 8px",fontSize:9.5,cursor:"pointer",fontWeight:fTime===t?700:400,transition:"all .2s"}}>{t}</button>;
             })}
