@@ -1,4 +1,4 @@
-const CACHE_NAME = 'ccf-v36-20261226-logo';
+const CACHE_NAME = 'ccf-v36-20261226-logob';
 const STATIC_ASSETS = [
   './',
   './index.html',
